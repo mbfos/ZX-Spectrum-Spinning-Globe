@@ -6,6 +6,8 @@ images.py compare output.gif sheet.png label film ...
     Any number of films side by side, all in step, and a sheet of still
     pictures. A film that ends in .gif is read as the mock-up was made.
     A shorter film repeats until the longest one ends.
+images.py closeup output.gif sheet.png label film ...
+    The globe alone, three times its size, two films to a row.
 images.py unpack mock_up.gif film.raw
     The mock-up as a film, so that other programs can read it.
 
@@ -97,6 +99,32 @@ def compare(output, sheet_path, pairs):
     sheet.save(sheet_path)
 
 
+def closeup(output, sheet_path, pairs):
+    """Make a GIF of the globe in several films, and a sheet of stills."""
+    box, size = (60, 28, 196, 164), 3 * 136
+    films = [load(path) for path in pairs[1::2]]
+    font = ImageFont.load_default(18)
+    high = size + CAPTION
+    canvases = []
+    for number in range(len(films[0])):
+        canvas = Image.new('P', (2 * size, (len(films) + 1) // 2 * high))
+        canvas.putpalette(PALETTE)
+        for i, frames in enumerate(films):
+            at = i % 2 * size, i // 2 * high
+            part = frames[number].crop(box).resize((size, size),
+                                                   Image.NEAREST)
+            canvas.paste(part, (at[0], at[1] + CAPTION))
+            ImageDraw.Draw(canvas).text((at[0] + 6, at[1]), pairs[2 * i],
+                                        GREY, font)
+        canvases.append(canvas)
+    save(output, canvases)
+    sheet = Image.new('RGB', (2 * canvases[0].width, canvases[0].height))
+    for i, number in enumerate((110, 190)):
+        sheet.paste(canvases[number].convert('RGB'),
+                    (i * canvases[0].width, 0))
+    sheet.save(sheet_path)
+
+
 def unpack(source, output):
     """Write the mock-up GIF as a film."""
     with open(output, 'wb') as file:
@@ -110,5 +138,7 @@ if __name__ == '__main__':
         film(sys.argv[2], sys.argv[3])
     elif sys.argv[1] == 'unpack':
         unpack(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == 'closeup':
+        closeup(*sys.argv[2:4], sys.argv[4:])
     else:
         compare(*sys.argv[2:4], sys.argv[4:])
