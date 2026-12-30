@@ -9,7 +9,8 @@ lower.asm        the map as LINE and EVEN_COAST macros, for the lines that
                  are drawn before the beam comes, in a fixed time
 upper.asm        the same with COAST, for the lines drawn after the beam
 race.asm         the colours of the edge, line by line, in step with the beam
-wait.asm         the last T-states of the wait for the beam
+border.asm       the lines above those, two coasts for each TV line that the
+                 beam draws before it gets to the globe
 reset.asm        colours to put back for the next frame
 map.asm          one bit for each map column and line, to look up the edge
 start.asm        the first picture, its colours, and the stars
@@ -18,7 +19,9 @@ import sys
 from pathlib import Path
 
 from globe_model import (GREEN, LEFT_CELL, LINES, SEA, STEPS, TOP,
-                         WIDE_CELLS, Globe)
+                         WIDE_CELLS, Globe, shape_line)
+
+SHAPES = sorted({shape_line(line) for line in range(LINES)})
 
 SKY_ATTR = 0x07                         # white stars on black
 SEA_ATTR = 0x40 | SEA & 7               # bright: sea on black sky
@@ -36,8 +39,12 @@ WRITE_AT = 124      # when the colours of the next line start to be written,
                     # the first byte is written 10 T later
 LINE_COST, EVEN_COST = 21, 79           # the macros in macros.asm
 HIDDEN_COST, SEEN_COST = 21, 69
-WAIT_FIXED = 4 + 10 - 5 + 10            # INC C, LD DE, end of loop, LD DE
-WAIT_LOOP = 26
+TO_SCREEN = 58      # an even coast touches the screen after this long. Two
+                    # in a row take 97 T from the first touch to the last.
+BORDER_AT = 123     # when the first does so, after the start of a line. The
+                    # chip lets the Z80 in from 125 to 222, and the start of
+                    # a frame can be 2 T early or 1 T late
+BORDER_END = 4 + 10                     # INC C, LD DE
 PAUSES = {38: 'PAUSE38', 21: 'PAUSE21', 7: 'LD      L, 0', 4: 'NOP'}
 PAUSE_BYTES = {38: 2, 21: 2, 7: 2, 4: 1}
 
@@ -49,8 +56,8 @@ def screen_address(x, y):
 
 
 def table_page(line):
-    """Return the number of a line's page. Mirrored lines share it."""
-    return min(line, LINES - 1 - line)
+    """Return the number of the page with a line's moves."""
+    return SHAPES.index(shape_line(line))
 
 
 def line_moves(globe, line):
@@ -90,11 +97,10 @@ def rows(directive, values, digits=2):
 
 def make_moves(globe):
     """Return moves.asm: a 256-byte page for each half-width."""
-    lines = ['; Page n belongs to globe lines n and 111 - n. Bytes 0-127',
-             '; are screen columns, or 0 for no move. Bytes 128-255 are the',
-             '; pixels to flip.']
-    for page in range(LINES // 2):
-        columns, masks = line_moves(globe, page)
+    lines = ['; Bytes 0-127 of a page are screen columns, or 0 for no move.',
+             '; Bytes 128-255 are the pixels to flip.']
+    for page, line in enumerate(SHAPES):
+        columns, masks = line_moves(globe, line)
         lines += [f'; page {page}'] + rows('DEFB', columns + masks)
     return lines
 
@@ -115,6 +121,50 @@ def find_split(globe):
                if BEGIN + lower_cost(globe, line) <= PICTURE - SAFE)
 
 
+def find_border(globe, split):
+    """Return the first line that is drawn in the border's time.
+
+    A line always has an even number of coasts, so they come in pairs.
+    """
+    first, room = split, TOP - 1
+    while room >= len(globe.coasts[first - 1]) // 2:
+        first -= 1
+        room -= len(globe.coasts[first]) // 2
+    return first
+
+
+def make_border(globe, first, split, race_begins):
+    """Return border.asm: two coasts for each line above the globe.
+
+    Everything takes a fixed time, and the screen is only touched while
+    the beam is in the border. The last pause ends as the race begins.
+    """
+    lines = []
+    now = BEGIN + lower_cost(globe, split)
+    tv_line = 0
+    for line in range(first, split):
+        coasts = globe.coasts[line]
+        for i in range(0, len(coasts), 2):
+            ticks = TO_SCREEN + (LINE_COST if i == 0 else 0)
+            begin = PICTURE + TV_LINE * tv_line + BORDER_AT - ticks
+            lines += [f'; while the beam is on TV line {tv_line}']
+            lines += pause(begin - now)
+            if i == 0:
+                lines.append(line_macro(line))
+            lines += [f'        EVEN_COAST {coast}'
+                      for coast in coasts[i:i + 2]]
+            now = begin + ticks - TO_SCREEN + 2 * EVEN_COST
+            tv_line += 1
+    return lines + pause(race_begins - BORDER_END - now)
+
+
+def line_macro(line):
+    """Return the LINE macro of a globe line."""
+    return (f'        LINE    {table_page(line)}, '
+            f'0x{screen_address(0, TOP + line):04X}      '
+            f'; TV line {TOP + line}')
+
+
 def make_coasts(globe, wanted, macro):
     """Return the map of some lines as macros, from the top line down."""
     lines = ['; Each LINE sets the table page and the screen line. The',
@@ -122,9 +172,7 @@ def make_coasts(globe, wanted, macro):
              '; ends on that line.']
     for line in globe.shown_lines():
         if line in wanted:
-            address = screen_address(0, TOP + line)
-            lines.append(f'        LINE    {table_page(line)}, '
-                         f'0x{address:04X}      ; TV line {TOP + line}')
+            lines.append(line_macro(line))
             lines += [f'        {macro} {coast}'
                       for coast in globe.coasts[line]]
     return lines
@@ -132,6 +180,8 @@ def make_coasts(globe, wanted, macro):
 
 def pause(ticks):
     """Return instructions that take exactly this long, in few bytes."""
+    if ticks < 0:
+        raise ValueError('there is no time left')
     best = {0: (0, [])}
     for total in range(4, ticks + 1):
         options = [(best[total - t][0] + size, best[total - t][1] + [t])
@@ -268,14 +318,9 @@ def make_start(globe, split, attrs):
     return lines, len(stars)
 
 
-def plan_wait(globe, split, lead):
-    """Return (loops, rest) of the wait between the coasts and the race."""
-    begin = BEGIN + lower_cost(globe, split) + WAIT_FIXED
-    target = PICTURE + TV_LINE * (TOP - 1) + WRITE_AT - lead
-    loops, rest = divmod(target - begin, WAIT_LOOP)
-    while rest not in range(18, 100):   # pause can do any of these
-        loops, rest = loops - 1, rest + WAIT_LOOP
-    return loops, rest
+def find_race(lead):
+    """Return the T-state at which the race with the beam begins."""
+    return PICTURE + TV_LINE * (TOP - 1) + WRITE_AT - lead
 
 
 def main():
@@ -284,30 +329,30 @@ def main():
     globe = Globe()
     split = find_split(globe)
     race, reset, attrs, lead, _ = make_race(globe)
-    start, stars = make_start(globe, split, attrs)
-    loops, rest = plan_wait(globe, split, lead)
+    border = find_border(globe, split)
+    start, stars = make_start(globe, border, attrs)
     config = {
         'GLOBE_LEFT': LEFT_CELL, 'GLOBE_TOP': TOP, 'GLOBE_LINES': LINES,
-        'GLOBE_CELLS': WIDE_CELLS, 'MOVE_PAGES': LINES // 2,
+        'GLOBE_CELLS': WIDE_CELLS, 'MOVE_PAGES': len(SHAPES),
         'MAP_PAGES': LINES // 8, 'STARS': stars, 'SKY_ATTR': SKY_ATTR,
         'SEA_ATTR': SEA_ATTR, 'LAND_ATTR': LAND_ATTR,
-        'GLOBE_ATTR': GLOBE_ATTR, 'WAIT_LOOPS': loops}
+        'GLOBE_ATTR': GLOBE_ATTR}
     files = {
         'config': [f'{name:15} EQU {value}'
                    for name, value in config.items()],
         'moves': make_moves(globe),
         'lower': make_coasts(globe, range(split, LINES), 'EVEN_COAST'),
-        'wait': pause(rest),
+        'border': make_border(globe, border, split, find_race(lead)),
         'race': race, 'reset': reset, 'map': make_map(globe),
-        'upper': make_coasts(globe, range(split), 'COAST  '),
+        'upper': make_coasts(globe, range(border), 'COAST  '),
         'start': start}
     for name, lines in files.items():
         text = '\n'.join(['; Made by make_globe_tables.py. Do not edit.']
                          + lines) + '\n'
         (folder / f'{name}.asm').write_text(text, newline='\n')
-    print(f'tables: {STEPS * (LINES // 2)} bytes of moves, '
+    print(f'tables: {STEPS * len(SHAPES)} bytes of moves, '
           f'{sum(len(globe.coasts[n]) for n in globe.shown_lines())} coasts '
-          f'on {len(globe.shown_lines())} lines, lines from {TOP + split} '
+          f'on {len(globe.shown_lines())} lines, lines from {TOP + border} '
           f'down before the beam, {len(reset) - 2} colours to reset')
 
 

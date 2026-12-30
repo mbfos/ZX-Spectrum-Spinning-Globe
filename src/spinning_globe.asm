@@ -16,7 +16,9 @@
 ;   HALT    waits for the interrupt
 ;   Lower   moves the coasts on the lower lines. This always takes the same
 ;           time, and is over before the video chip slows down the memory
-;   Wait    until the beam is on the line above the globe
+;   Border  moves the coasts on some more lines, while the beam draws the
+;           sky above the globe. The video chip is in the way during each
+;           line's picture, so two coasts are moved in each line's border
 ;   Race    follows the beam down the globe. While it draws one line, the
 ;           edge colours of the next are looked up in the map. They are
 ;           written right after the picture, before the next line starts
@@ -171,15 +173,9 @@ Draw:
         LD      C, (HL)                 ; 7
 Lower:
         INCLUDE "lower.asm"
-Wait:
+Border:
+        INCLUDE "border.asm"
         INC     C                       ; 4   the turn that is shown now
-        LD      DE, WAIT_LOOPS          ; 10
-.loop:
-        DEC     DE                      ; 6
-        LD      A, D                    ; 4
-        OR      E                       ; 4
-        JR      NZ, .loop               ; 12, and 7 to go on
-        INCLUDE "wait.asm"
         LD      DE, 5 * 256 + SEA_ATTR  ; 10  for EDGE
 Race:
         INCLUDE "race.asm"

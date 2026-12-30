@@ -1,4 +1,4 @@
-"""Cleaner outlines of the continents, as (longitude, latitude) in degrees.
+"""The outlines of the continents, as (longitude, latitude) in degrees.
 
 Drawn by hand from general knowledge. No outside map data is used. Small
 islands are drawn wider than they are, or left out: on the globe, a map

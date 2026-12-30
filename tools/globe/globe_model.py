@@ -18,7 +18,7 @@ import math
 
 import numpy as np
 
-from land import LAND
+from land_clean import LAND, SEAS
 
 STEPS = 256                             # map columns, and frames per turn
 RADIUS, CENTRE_X, CENTRE_Y = 56, 128, 96
@@ -98,6 +98,17 @@ def half_width(line):
     return math.sqrt(RADIUS ** 2 - (line + .5 - RADIUS) ** 2)
 
 
+def shape_line(line):
+    """Return the line whose shape of the sphere is used for this one.
+
+    The southern half mirrors the northern. The 22 lines in the middle are
+    all equally wide in pixels, and share five shapes, which saves memory.
+    A coast there is never more than one pixel or frame out of place.
+    """
+    line = min(line, LINES - 1 - line)
+    return line if line < 45 else min((line - 45) // 2 * 2 + 46, 54)
+
+
 def coast_places(line):
     """Return the pixel where a coast stands, for phases 0 to 128.
 
@@ -107,7 +118,7 @@ def coast_places(line):
     the byte's end and catches up in the next frame. So every move changes
     one byte only.
     """
-    half = half_width(line)
+    half = half_width(shape_line(line))
     places = []
     for phase in range(STEPS // 2 + 1):
         x = half * math.sin((phase - 64) * math.pi / 128)
@@ -133,7 +144,7 @@ class Globe:
     """Everything that never changes, and picture() for what does."""
 
     def __init__(self, land=None):
-        self.land = make_map(LAND) if land is None else land
+        self.land = make_clean_map(LAND, SEAS) if land is None else land
         self.coasts = [[int(c) for c in find_coasts(land)]
                        for land in self.land]
         self.places = [coast_places(n) for n in range(LINES)]

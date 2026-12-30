@@ -30,7 +30,7 @@ from globe_model import STEPS, Globe  # noqa: E402
 from spectrum import FRAME, Spectrum, read_symbols  # noqa: E402
 
 HOLD_UP = 224                           # T-states, for "late"
-STAGES = ('Draw', 'Wait', 'Race', 'Upper', 'Reset', 'Draw_Done')
+STAGES = ('Draw', 'Border', 'Race', 'Upper', 'Reset', 'Draw_Done')
 
 
 class Margins:

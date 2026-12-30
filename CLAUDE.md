@@ -66,8 +66,11 @@
 
 - The race with the beam depends on exact timing. From the interrupt to the end
   of Race every path must take the same time, and nothing there may touch the
-  screen while the video chip is reading it. The generator works out the waits
+  screen while the video chip is reading it. The generator works out the pauses
   from the instruction times in macros.asm: change both together
+
+- Time and memory are nearly full. After any change to the map in land_clean.py,
+  check the worst frame and Program_End. land.py is only the mock-up's old map
 
 - Each line must be finished before the beam gets there. The screen memory at
   the end of a frame does not show what the TV showed: judge pictures only

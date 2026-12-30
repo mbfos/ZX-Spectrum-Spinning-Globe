@@ -51,7 +51,7 @@ function Wait-Checks($jobs) {
     if ($failed) { throw "Failed: $failed" }
 }
 
-New-Item -ItemType Directory -Force builds, builds\edge, src\gen | Out-Null
+New-Item -ItemType Directory -Force builds, builds\map, src\gen | Out-Null
 Invoke-Step 'Tables' $python @('tools/globe/make_globe_tables.py', 'src/gen')
 Invoke-Step 'Budget on paper' $python @('tools/globe/budget.py')
 Invoke-Assembler 'spinning_globe'
@@ -70,8 +70,8 @@ $jobs = @(
         'builds/beam_test.bin', 'builds/beam_test.sym')
     Start-Check 'test_model' $python @('tools/globe/compare_mock_up.py',
         'builds/mock_up.raw')
-    Start-Check 'edge_options' $python @('tools/globe/edge_options.py',
-        'builds/edge')
+    Start-Check 'map_options' $python @('tools/globe/map_options.py',
+        'builds/map')
     Start-Check 'test_late' $python ($globe + @('512', 'late'))
     Start-Check 'test_steady' $python ($globe +
         @("$Frames", 'steady', 'builds/globe.raw'))
@@ -90,8 +90,8 @@ $jobs = @(
         'builds/compare.gif', 'builds/compare.png', 'Mock-up',
         'reference/earth_upright.gif', 'Z80', 'builds/globe.raw')
     Start-Check 'closeup' $imagePython @('tools/harness/images.py', 'closeup',
-        'builds/edge-before-after.gif', 'builds/edge-before-after.png',
-        'Before', 'builds/edge/now.raw', 'After', 'builds/globe.raw'))
+        'builds/map-before-after.gif', 'builds/map-before-after.png',
+        'Before', 'builds/map/old.raw', 'After', 'builds/globe.raw'))
 Wait-Checks $jobs
 Write-Host 'Built builds/spinning-globe.tap'
 if ($Run) { & "$speccy\Speccy.exe" -48 -fasttap "$PSScriptRoot\builds\spinning-globe.tap" }
