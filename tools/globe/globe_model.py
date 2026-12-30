@@ -8,6 +8,9 @@ ends. Its phase is coast + turn + 64, modulo 256. It comes in at the left
 edge at phase 0, is in the middle at 64 and leaves on the right at 128.
 From 129 to 255 it is behind the globe.
 
+A strip of 8 x 1 pixels can only have two colours. The strips at the edge
+of the globe need black, so each is all land or all sea.
+
 The model never flips pixels as the Z80 does. It works out every picture
 from the map alone, so an error on the Z80's screen cannot hide in it.
 """
@@ -112,14 +115,32 @@ class Globe:
         self.sky = np.where(self.disc, SEA, BLACK).astype(np.uint8)
         for x, y in self.stars:
             self.sky[y, x] = WHITE
+        strips = self.disc.reshape(192, 32, 8)
+        self.full_strips = strips.all(2)        # 8 x 1, all globe
+        self.edge_strips = strips.any(2) & ~self.full_strips
         # The last phase that has reached each pixel gives its map column.
-        # Land is only shown in cells that hold no black sky.
-        full = np.repeat(np.repeat(self.full_cells, 8, 0), 8, 1)
-        self.at = np.nonzero(full)
+        self.at = np.nonzero(self.disc)
         self.line = self.at[0] - TOP
         self.phase = np.array([
             np.searchsorted(self.places[n], x, 'right') - 1
             for n, x in zip(self.line, self.at[1])])
+        # A strip at the edge has black in it, so all its land or sea has
+        # one colour: that of the phase chosen for the strip.
+        self.edges = {}                 # {(line, cell): phase}
+        for y, cell in np.argwhere(self.edge_strips):
+            here = (self.at[0] == y) & (self.at[1] // 8 == cell)
+            self.phase[here] = self.edges[int(y) - TOP, int(cell)] = (
+                self.choose_phase(int(y) - TOP, self.phase[here]))
+
+    def choose_phase(self, line, phases):
+        """Return the phase that is wrong for the fewest pixels in a turn."""
+        def errors(phase):
+            return sum((land != np.roll(land, phase - p)).sum()
+                       for p in phases)
+        land = self.land[line]
+        middle = np.median(phases)
+        return min(range(int(phases.min()), int(phases.max()) + 1),
+                   key=lambda p: (errors(p), abs(p - middle)))
 
     def picture(self, turn):
         """Return the TV picture as 192 x 256 Spectrum colours."""
@@ -129,6 +150,6 @@ class Globe:
         return shown
 
     def shown_lines(self):
-        """Return the globe lines that can show land."""
+        """Return the globe lines on which a coast can move."""
         return [n for n in range(LINES)
-                if self.full_cells[(TOP + n) // 8].any() and self.coasts[n]]
+                if self.full_strips[TOP + n].any() and self.coasts[n]]

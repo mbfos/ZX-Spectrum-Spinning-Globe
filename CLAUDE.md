@@ -42,7 +42,8 @@
 
 - Target: ZX Spectrum 48K, one load, no sound, a steady 50 fps
 
-- Entry point: ORG 0x8000 (src/spinning_globe.asm)
+- Entry point: ORG 0x7000 (src/spinning_globe.asm). 0x7000-0x7FFF only holds
+  what runs once at the start; the main loop is at 0x8000
 
 - Output: builds/spinning-globe.bin, builds/spinning-globe.tap
 
@@ -62,6 +63,11 @@
   the screen for ever. Every coast must be taken through every phase once
 
 - A move never reaches into a second screen byte (coast_places sees to it)
+
+- The race with the beam depends on exact timing. From the interrupt to the end
+  of Race every path must take the same time, and nothing there may touch the
+  screen while the video chip is reading it. The generator works out the waits
+  from the instruction times in macros.asm: change both together
 
 - Each line must be finished before the beam gets there. The screen memory at
   the end of a frame does not show what the TV showed: judge pictures only

@@ -8,16 +8,21 @@
 ; coast in sight, a table tells which pixels lie between its old and its
 ; new place, and only those are flipped. Everything else stays.
 ;
-; One frame:
-;   HALT    waits for the interrupt. The beam left the globe long ago,
-;           and comes back to its first line 23,296 T later
-;   Draw    moves every coast one step, from the top line down. Each line
-;           is finished before the beam gets there
-;   Turn    one step further, and round again
+; A colour cell can hold two colours. Inside the globe that is green on
+; blue. At its edge there is black too, so there the cell is changed on
+; every TV line, to green on black or blue on black.
 ;
-; The colours never change: green on blue in the cells that lie wholly
-; inside the globe, blue on black at its edge, white on black in the sky.
-; Colours are fixed for 8 x 8 cells, so no land is shown at the edge.
+; One frame:
+;   HALT    waits for the interrupt
+;   Lower   moves the coasts on the lower lines. This always takes the same
+;           time, and is over before the video chip slows down the memory
+;   Wait    until the beam is on the line above the globe
+;   Race    follows the beam down the globe. While it draws one line, the
+;           edge colours of the next are looked up in the map. They are
+;           written right after the picture, before the next line starts
+;   Upper   moves the coasts on the upper lines for the next frame. The
+;           beam has passed them. The time this takes does not matter
+;   Reset   puts back the colours that the next frame starts with
 ;----------------------------------------------------------------
         DEVICE  ZXSPECTRUM48
         INCLUDE "config.asm"
@@ -25,10 +30,13 @@
 
 SCREEN          EQU 0x4000
 ATTRS           EQU 0x5800
+GLOBE_ATTRS     EQU ATTRS + (GLOBE_TOP / 8) * 32 + GLOBE_LEFT
 FIRST_PHASE     EQU 64                  ; phase of map column 0 at turn 0
 
-        ORG     0x8000                  ; fast memory, not shared with
-Program:                                ; the video chip
+        ASSERT  (SEA_ATTR ^ 5) == LAND_ATTR     ; EDGE counts on it
+
+        ORG     0x7000                  ; slow memory, for what runs or is
+Program:                                ; read only once
 Start:
         DI
         LD      SP, Stack
@@ -37,42 +45,54 @@ Start:
         CALL    Draw_Stars
         CALL    Install_Interrupt
         EI
-        HALT                            ; show it all at once, before the
-        CALL    Show_Colours            ; beam gets to the picture
-
-Main_Loop:
-        EI
-        HALT                            ; the interrupt leaves them off
-Draw:
-        LD      HL, Phase
-        LD      C, (HL)
-        INC     (HL)                    ; one more step of the turn
-        INCLUDE "coasts.asm"
-Draw_Done:
+        HALT
+        CALL    Wait_Beam
+        CALL    Show_Globe
         JP      Main_Loop
 
-Phase:          DEFB FIRST_PHASE        ; turn + 64
-
 ;----------------------------------------------------------------
-; Clear_Screen - black everywhere, border too
+; Clear_Screen - black everywhere, border too. The sky gets its colours,
+; but the globe's cells stay black on black for now
 ;----------------------------------------------------------------
 Clear_Screen:
         XOR     A
         OUT     (254), A
         LD      HL, ATTRS               ; hide it first
-        LD      DE, ATTRS + 1
-        LD      BC, 767
-        LD      (HL), A
-        LDIR
+        LD      BC, 768
+        CALL    Fill
         LD      HL, SCREEN
-        LD      DE, SCREEN + 1
-        LD      BC, 6143
+        LD      BC, 6144
+        CALL    Fill
+        LD      A, SKY_ATTR
+        LD      HL, ATTRS
+        LD      BC, 768
+        CALL    Fill
+        LD      HL, GLOBE_ATTRS
+        LD      A, GLOBE_LINES / 8
+.row:
+        LD      B, GLOBE_CELLS
+.cell:
+        LD      (HL), 0
+        INC     HL
+        DJNZ    .cell
+        LD      DE, 32 - GLOBE_CELLS
+        ADD     HL, DE
+        DEC     A
+        JR      NZ, .row
+        RET
+
+; Fill BC bytes at HL with A
+Fill:
+        LD      D, H
+        LD      E, L
+        INC     DE
+        DEC     BC
         LD      (HL), A
         LDIR
         RET
 
 ;----------------------------------------------------------------
-; Draw_Globe - copy the globe at turn 0 to the screen, line by line
+; Draw_Globe - copy the first picture to the screen, line by line
 ;----------------------------------------------------------------
 Draw_Globe:
         LD      HL, Start_Pixels
@@ -119,11 +139,11 @@ Draw_Stars:
         RET
 
 ;----------------------------------------------------------------
-; Show_Colours - white on black in the sky, then the globe's own cells
+; Show_Globe - give the globe's cells the colours a frame starts with
 ;----------------------------------------------------------------
-Show_Colours:
+Show_Globe:
         LD      HL, Start_Attrs
-        LD      DE, ATTRS + (GLOBE_TOP / 8) * 32 + GLOBE_LEFT
+        LD      DE, GLOBE_ATTRS
         LD      A, GLOBE_LINES / 8
 .row:
         LD      BC, GLOBE_CELLS
@@ -134,29 +154,70 @@ Show_Colours:
         EX      DE, HL
         DEC     A
         JR      NZ, .row
-        LD      HL, ATTRS               ; the cells that are still black
-        LD      BC, 3 * 256             ; 768 of them: B counts blocks of
-.cell:                                  ; 256, C the cells of a block
-        LD      A, (HL)
-        OR      A
-        JR      NZ, .done
-        LD      (HL), SKY_ATTR
-.done:
-        INC     HL
-        DEC     C
-        JR      NZ, .cell
-        DJNZ    .cell
+        RET
+
+        INCLUDE "start.asm"
+        ASSERT  $ <= 0x8000
+        DEFS    0x8000 - $, 0
+
+;----------------------------------------------------------------
+; Fast memory from here on, not shared with the video chip
+;----------------------------------------------------------------
+Main_Loop:
+        EI
+        HALT                            ; the interrupt leaves them off
+Draw:
+        LD      HL, Phase               ; 10
+        LD      C, (HL)                 ; 7
+Lower:
+        INCLUDE "lower.asm"
+Wait:
+        INC     C                       ; 4   the turn that is shown now
+        LD      DE, WAIT_LOOPS          ; 10
+.loop:
+        DEC     DE                      ; 6
+        LD      A, D                    ; 4
+        OR      E                       ; 4
+        JR      NZ, .loop               ; 12, and 7 to go on
+        INCLUDE "wait.asm"
+        LD      DE, 5 * 256 + SEA_ATTR  ; 10  for EDGE
+Race:
+        INCLUDE "race.asm"
+Upper:
+        INCLUDE "upper.asm"
+Reset:                                  ; last: the beam is still on line 151
+        INCLUDE "reset.asm"             ; when the race ends
+        LD      A, C
+        LD      (Phase), A
+Draw_Done:
+        JP      Main_Loop
+
+Phase:          DEFB FIRST_PHASE        ; turn + 64
+
+;----------------------------------------------------------------
+; Wait_Beam - 50,700 T, from the interrupt until the beam has passed the
+; globe. Used once. In slow memory it would take longer
+;----------------------------------------------------------------
+Wait_Beam:
+        LD      DE, 1950
+.loop:
+        DEC     DE                      ; 26 T per pass
+        LD      A, D
+        OR      E
+        JR      NZ, .loop
         RET
 
         INCLUDE "interrupt.asm"
-        INCLUDE "start.asm"
 Code_End:
 
         ALIGN   256                     ; COAST needs whole pages
 Moves:
         INCLUDE "moves.asm"
         ASSERT  $ - Moves == MOVE_PAGES * 256
+Map:
+        INCLUDE "map.asm"
+        ASSERT  $ - Map == MAP_PAGES * 256
 Program_End:
-        ASSERT  Program_End <= Stack - 64
+        ASSERT  Program_End <= Stack - 16
 
         SAVEBIN "builds/spinning-globe.bin", Program, Program_End - Program

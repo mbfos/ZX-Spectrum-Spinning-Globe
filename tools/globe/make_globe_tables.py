@@ -2,22 +2,44 @@
 
 make_globe_tables.py src/gen
 
-config.asm       sizes, and the colours
+config.asm       sizes, colours and the length of one wait
 moves.asm        for each half-width and phase: which byte a coast changes,
                  and which of its pixels, on its way to the next phase
-coasts.asm       the map: one LINE or COAST macro for each line and coast
-start.asm        the globe at turn 0, its colours, and the stars
+lower.asm        the map as LINE and EVEN_COAST macros, for the lines that
+                 are drawn before the beam comes, in a fixed time
+upper.asm        the same with COAST, for the lines drawn after the beam
+race.asm         the colours of the edge, line by line, in step with the beam
+wait.asm         the last T-states of the wait for the beam
+reset.asm        colours to put back for the next frame
+map.asm          one bit for each map column and line, to look up the edge
+start.asm        the first picture, its colours, and the stars
 """
 import sys
 from pathlib import Path
 
-from globe_model import (GREEN, LEFT_CELL, LINES, SEA, TOP, WIDE_CELLS,
-                         Globe)
+from globe_model import (GREEN, LEFT_CELL, LINES, SEA, STEPS, TOP,
+                         WIDE_CELLS, Globe)
 
-HALF_TURN = 128
 SKY_ATTR = 0x07                         # white stars on black
-EDGE_ATTR = 0x40 | SEA & 7              # bright: sea on black sky
+SEA_ATTR = 0x40 | SEA & 7               # bright: sea on black sky
+LAND_ATTR = 0x40 | GREEN & 7            # land on black sky
 GLOBE_ATTR = 0x40 | (SEA & 7) << 3 | GREEN & 7      # land on sea
+
+# T-states, counted from the interrupt
+PICTURE, TV_LINE = 14336, 224           # the first line, and one line
+# From the interrupt to the first coast: 2 T on average until HALT notices
+# it, 19 to answer it, JP 10, counting 16 + 6 + 16, RET 10, phase 10 + 7
+BEGIN = 2 + 19 + 10 + 38 + 10 + 17
+SAFE = 60                               # stop this long before the picture
+WRITE_AT = 124      # when the colours of the next line start to be written,
+                    # after the start of a line. The picture ends at 128 and
+                    # the first byte is written 10 T later
+LINE_COST, EVEN_COST = 21, 79           # the macros in macros.asm
+HIDDEN_COST, SEEN_COST = 21, 69
+WAIT_FIXED = 4 + 10 - 5 + 10            # INC C, LD DE, end of loop, LD DE
+WAIT_LOOP = 26
+PAUSES = {38: 'PAUSE38', 21: 'PAUSE21', 7: 'LD      L, 0', 4: 'NOP'}
+PAUSE_BYTES = {38: 2, 21: 2, 7: 2, 4: 1}
 
 
 def screen_address(x, y):
@@ -28,17 +50,18 @@ def screen_address(x, y):
 
 def table_page(line):
     """Return the number of a line's page. Mirrored lines share it."""
-    return min(line, LINES - 1 - line) - 8
+    return min(line, LINES - 1 - line)
 
 
 def line_moves(globe, line):
     """Return (columns, masks): what to flip after phases 0 to 127.
 
     Column 0 means that the coast stays on the same pixel, or that its
-    pixel is in a cell which shows no land.
+    pixel is in a strip at the globe's edge. Every coast behind the globe
+    is taken for one at phase 0, so that phase must not move.
     """
     places = globe.places[line]
-    full = globe.full_cells[(TOP + line) // 8]
+    full = globe.full_strips[TOP + line]
     columns, masks = [], []
     for old, new in zip(places, places[1:]):
         column, mask = 0, 0
@@ -49,6 +72,8 @@ def line_moves(globe, line):
             mask = sum(0x80 >> x % 8 for x in range(old, new))
         columns.append(column)
         masks.append(mask)
+    if columns[0]:
+        raise ValueError(f'line {line}: a coast moves at phase 0')
     return columns, masks
 
 
@@ -65,44 +90,169 @@ def rows(directive, values, digits=2):
 
 def make_moves(globe):
     """Return moves.asm: a 256-byte page for each half-width."""
-    lines = ['; Page n belongs to globe lines n + 8 and 103 - n. Bytes 0-127',
+    lines = ['; Page n belongs to globe lines n and 111 - n. Bytes 0-127',
              '; are screen columns, or 0 for no move. Bytes 128-255 are the',
              '; pixels to flip.']
-    for page in range(LINES // 2 - 8):
-        columns, masks = line_moves(globe, page + 8)
+    for page in range(LINES // 2):
+        columns, masks = line_moves(globe, page)
         lines += [f'; page {page}'] + rows('DEFB', columns + masks)
     return lines
 
 
-def make_coasts(globe):
-    """Return coasts.asm: the map as macros, from the top line down."""
+def lower_cost(globe, split):
+    """Return the T-states of the coasts from line `split` down."""
+    return sum(LINE_COST + EVEN_COST * len(globe.coasts[line])
+               for line in globe.shown_lines() if line >= split)
+
+
+def find_split(globe):
+    """Return the first of the lines that are drawn before the beam.
+
+    As many as can be finished before the video chip begins to get in the
+    way, because the time they take must not vary.
+    """
+    return min(line for line in range(LINES)
+               if BEGIN + lower_cost(globe, line) <= PICTURE - SAFE)
+
+
+def make_coasts(globe, wanted, macro):
+    """Return the map of some lines as macros, from the top line down."""
     lines = ['; Each LINE sets the table page and the screen line. The',
-             '; COASTs after it are the map columns where land begins or',
+             '; coasts after it are the map columns where land begins or',
              '; ends on that line.']
     for line in globe.shown_lines():
-        address = screen_address(0, TOP + line)
-        lines.append(f'        LINE    {table_page(line)}, 0x{address:04X}'
-                     f'      ; TV line {TOP + line}')
-        lines += [f'        COAST   {coast}' for coast in globe.coasts[line]]
+        if line in wanted:
+            address = screen_address(0, TOP + line)
+            lines.append(f'        LINE    {table_page(line)}, '
+                         f'0x{address:04X}      ; TV line {TOP + line}')
+            lines += [f'        {macro} {coast}'
+                      for coast in globe.coasts[line]]
     return lines
 
 
-def make_start(globe):
-    """Return start.asm: the first picture, its colours and the stars."""
-    picture = globe.picture(0)
-    pixels, attrs = [], []
+def pause(ticks):
+    """Return instructions that take exactly this long, in few bytes."""
+    best = {0: (0, [])}
+    for total in range(4, ticks + 1):
+        options = [(best[total - t][0] + size, best[total - t][1] + [t])
+                   for t, size in PAUSE_BYTES.items() if total - t in best]
+        if options:
+            best[total] = min(options)
+    return [f'        {PAUSES[t]}' for t in best[ticks][1]]
+
+
+def strip_state(globe, line, cell):
+    """Return 'sky', 'edge' or 'full' for a strip of a globe line."""
+    if globe.full_strips[TOP + line, cell]:
+        return 'full'
+    return 'edge' if globe.edge_strips[TOP + line, cell] else 'sky'
+
+
+def make_race(globe):
+    """Return (race.asm, reset.asm, start attributes, lead, tail).
+
+    Lead and tail are the T-states of the first look-up and last writes.
+
+    The colours for a line are looked up while the beam draws the line
+    before. They are written after its picture and before the next one,
+    when the video chip never holds up the Z80. So each line takes
+    exactly as long as the beam does.
+    """
     cells = range(LEFT_CELL, LEFT_CELL + WIDE_CELLS)
-    for y in range(TOP, TOP + LINES):
-        for cell in cells:
-            ink = GREEN if globe.full_cells[y // 8, cell] else SEA
-            strip = picture[y, cell * 8:cell * 8 + 8]
-            pixels.append(sum(0x80 >> i for i in range(8)
-                              if strip[i] == ink))
+    held, first = {}, {}                # colours by (cell row, cell)
     for row in range(TOP // 8, (TOP + LINES) // 8):
         for cell in cells:
-            attrs.append(GLOBE_ATTR if globe.full_cells[row, cell] else
-                         EDGE_ATTR if globe.globe_cells[row, cell] else
-                         SKY_ATTR)
+            state = strip_state(globe, row * 8 - TOP, cell)
+            ever = globe.globe_cells[row, cell]
+            first[row, cell] = (GLOBE_ATTR if state == 'full' else
+                                SEA_ATTR if ever else SKY_ATTR)
+    held.update(first)
+    lines, spent = [], None
+    lead = 0
+    for line in range(LINES):
+        row, bit = (TOP + line) // 8, 1 << line % 8
+        edges = [cell for cell in cells if (line, cell) in globe.edges]
+        full = [cell for cell in cells
+                if strip_state(globe, line, cell) == 'full'
+                and held[row, cell] != GLOBE_ATTR]
+        work, ticks = [], 0
+        if line % 8 == 0:
+            work.append(f'        LD      H, HIGH Map + {line // 8}')
+            ticks += 7
+        for i, cell in enumerate(edges):
+            work.append(f'        EDGE    {globe.edges[line, cell]}, {bit}')
+            ticks += 48
+            if i == 0 and len(edges) == 2:
+                work.append('        LD      B, A')
+                ticks += 4
+        write, writing = [], 0
+        for i, cell in enumerate(reversed(edges)):
+            if i:
+                write.append('        LD      A, B')
+                writing += 4
+            write.append(f'        LD      ({attr_address(row, cell)}), A')
+            writing += 13
+            held[row, cell] = 'edge'
+        if full:
+            write.append('        LD      A, GLOBE_ATTR')
+            writing += 7
+        for cell in full:
+            write.append(f'        LD      ({attr_address(row, cell)}), A')
+            writing += 13
+            held[row, cell] = GLOBE_ATTR
+        lines.append(f'; for TV line {TOP + line}')
+        if spent is None:
+            lead = ticks
+        else:
+            lines += pause(TV_LINE - spent - ticks)
+        lines += work + write
+        spent = writing
+    # a cell with its first strip in the sky, or in full, must be ready
+    reset = []
+    for value, name in ((GLOBE_ATTR, 'GLOBE_ATTR'), (SEA_ATTR, 'SEA_ATTR')):
+        wanted = [place for place in first
+                  if first[place] == value
+                  and held[place] not in (value, 'edge' if value == SEA_ATTR
+                                          else None)
+                  and strip_state(globe, place[0] * 8 - TOP, place[1])
+                  != 'edge']
+        reset += [f'        LD      A, {name}'] + [
+            f'        LD      ({attr_address(*place)}), A'
+            for place in wanted]
+    return lines, reset, list(first.values()), lead, spent
+
+
+def attr_address(row, cell):
+    """Return the address of a cell's colours, as text."""
+    return f'0x{0x5800 + row * 32 + cell:04X}'
+
+
+def make_map(globe):
+    """Return map.asm: page n holds globe lines 8n to 8n + 7."""
+    lines = ['; Byte: map column. Bit 0: the top line of the eight.']
+    for page in range(LINES // 8):
+        land = globe.land[page * 8:page * 8 + 8]
+        lines += rows('DEFB', [
+            sum(1 << i for i in range(8) if land[i, column])
+            for column in range(STEPS)])
+    return lines
+
+
+def make_start(globe, split, attrs):
+    """Return start.asm: the first picture, its colours and the stars.
+
+    The upper lines are one step ahead, as they are after every frame.
+    """
+    pictures = globe.picture(1), globe.picture(0)
+    pixels = []
+    cells = range(LEFT_CELL, LEFT_CELL + WIDE_CELLS)
+    for y in range(TOP, TOP + LINES):
+        picture = pictures[y - TOP >= split]
+        for cell in cells:
+            strip = picture[y, cell * 8:cell * 8 + 8]
+            full = globe.full_strips[y, cell]
+            pixels.append(sum(0x80 >> i for i in range(8) if (
+                strip[i] == GREEN if full else strip[i] != 0)))
     lines = ['Start_Pixels:                   ; 112 lines of 14 bytes']
     lines += rows('DEFB', pixels)
     lines += ['Start_Attrs:                    ; 14 rows of 14 cells']
@@ -118,27 +268,47 @@ def make_start(globe):
     return lines, len(stars)
 
 
+def plan_wait(globe, split, lead):
+    """Return (loops, rest) of the wait between the coasts and the race."""
+    begin = BEGIN + lower_cost(globe, split) + WAIT_FIXED
+    target = PICTURE + TV_LINE * (TOP - 1) + WRITE_AT - lead
+    loops, rest = divmod(target - begin, WAIT_LOOP)
+    while rest not in range(18, 100):   # pause can do any of these
+        loops, rest = loops - 1, rest + WAIT_LOOP
+    return loops, rest
+
+
 def main():
-    """Write the four files."""
+    """Write the files."""
     folder = Path(sys.argv[1])
     globe = Globe()
-    start, stars = make_start(globe)
+    split = find_split(globe)
+    race, reset, attrs, lead, _ = make_race(globe)
+    start, stars = make_start(globe, split, attrs)
+    loops, rest = plan_wait(globe, split, lead)
     config = {
         'GLOBE_LEFT': LEFT_CELL, 'GLOBE_TOP': TOP, 'GLOBE_LINES': LINES,
-        'GLOBE_CELLS': WIDE_CELLS, 'MOVE_PAGES': LINES // 2 - 8,
-        'STARS': stars, 'SKY_ATTR': SKY_ATTR}
+        'GLOBE_CELLS': WIDE_CELLS, 'MOVE_PAGES': LINES // 2,
+        'MAP_PAGES': LINES // 8, 'STARS': stars, 'SKY_ATTR': SKY_ATTR,
+        'SEA_ATTR': SEA_ATTR, 'LAND_ATTR': LAND_ATTR,
+        'GLOBE_ATTR': GLOBE_ATTR, 'WAIT_LOOPS': loops}
     files = {
         'config': [f'{name:15} EQU {value}'
                    for name, value in config.items()],
-        'moves': make_moves(globe), 'coasts': make_coasts(globe),
+        'moves': make_moves(globe),
+        'lower': make_coasts(globe, range(split, LINES), 'EVEN_COAST'),
+        'wait': pause(rest),
+        'race': race, 'reset': reset, 'map': make_map(globe),
+        'upper': make_coasts(globe, range(split), 'COAST  '),
         'start': start}
     for name, lines in files.items():
         text = '\n'.join(['; Made by make_globe_tables.py. Do not edit.']
                          + lines) + '\n'
         (folder / f'{name}.asm').write_text(text, newline='\n')
-    print(f'tables: {HALF_TURN * 2 * (LINES // 2 - 8)} bytes of moves, '
+    print(f'tables: {STEPS * (LINES // 2)} bytes of moves, '
           f'{sum(len(globe.coasts[n]) for n in globe.shown_lines())} coasts '
-          f'on {len(globe.shown_lines())} lines, {stars} star bytes')
+          f'on {len(globe.shown_lines())} lines, lines from {TOP + split} '
+          f'down before the beam, {len(reset) - 2} colours to reset')
 
 
 if __name__ == '__main__':

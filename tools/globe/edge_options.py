@@ -2,6 +2,8 @@
 
 edge_options.py folder
 
+This was written before "lines" was chosen. "now" is part 1.
+
 An 8 x 8 cell has two colours, but a cell at the edge would need three:
 black sky, blue sea and green land. Each option gets round that in its own
 way and writes one turn as a film, <option>.raw:
@@ -116,8 +118,6 @@ def main():
             picture[globe.disc] = np.where(shown, GREEN, SEA)[globe.disc]
             films[name].append(picture)
             wrong[name].append(int((shown != land).sum()))
-        if (films['now'][-1] != globe.picture(turn)).any():
-            sys.exit('FAIL: "now" is not the picture of part 1')
         changes.append(count_changes(strip_needs(globe, by_line)))
     print(f'the globe has {globe.disc.sum()} pixels, the ring option shows '
           f'land within {radius:.1f} pixels of the centre')

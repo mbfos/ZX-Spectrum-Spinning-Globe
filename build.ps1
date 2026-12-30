@@ -51,13 +51,13 @@ function Wait-Checks($jobs) {
     if ($failed) { throw "Failed: $failed" }
 }
 
-New-Item -ItemType Directory -Force builds, src\gen | Out-Null
+New-Item -ItemType Directory -Force builds, builds\edge, src\gen | Out-Null
 Invoke-Step 'Tables' $python @('tools/globe/make_globe_tables.py', 'src/gen')
 Invoke-Step 'Budget on paper' $python @('tools/globe/budget.py')
 Invoke-Assembler 'spinning_globe'
 Invoke-Assembler 'beam_test'
-Invoke-Step 'Tape' '.\bin2tap.exe' @('-a', '32768', '-r', '32768',
-    '-c', '32767', '-b', '-n', 'globe', '-o', 'builds/spinning-globe.tap',
+Invoke-Step 'Tape' '.\bin2tap.exe' @('-a', '28672', '-r', '28672',
+    '-c', '28671', '-b', '-n', 'globe', '-o', 'builds/spinning-globe.tap',
     'builds/spinning-globe.bin')
 Invoke-Step 'Read the mock-up' $imagePython @('tools/harness/images.py',
     'unpack', 'reference/earth_upright.gif', 'builds/mock_up.raw')
@@ -70,6 +70,8 @@ $jobs = @(
         'builds/beam_test.bin', 'builds/beam_test.sym')
     Start-Check 'test_model' $python @('tools/globe/compare_mock_up.py',
         'builds/mock_up.raw')
+    Start-Check 'edge_options' $python @('tools/globe/edge_options.py',
+        'builds/edge')
     Start-Check 'test_late' $python ($globe + @('512', 'late'))
     Start-Check 'test_steady' $python ($globe +
         @("$Frames", 'steady', 'builds/globe.raw'))
@@ -86,7 +88,10 @@ $jobs = @(
         'builds/spinning-globe.gif', 'builds/globe.raw')
     Start-Check 'compare' $imagePython @('tools/harness/images.py', 'compare',
         'builds/compare.gif', 'builds/compare.png', 'Mock-up',
-        'reference/earth_upright.gif', 'Z80', 'builds/globe.raw'))
+        'reference/earth_upright.gif', 'Z80', 'builds/globe.raw')
+    Start-Check 'closeup' $imagePython @('tools/harness/images.py', 'closeup',
+        'builds/edge-before-after.gif', 'builds/edge-before-after.png',
+        'Before', 'builds/edge/now.raw', 'After', 'builds/globe.raw'))
 Wait-Checks $jobs
 Write-Host 'Built builds/spinning-globe.tap'
 if ($Run) { & "$speccy\Speccy.exe" -48 -fasttap "$PSScriptRoot\builds\spinning-globe.tap" }
