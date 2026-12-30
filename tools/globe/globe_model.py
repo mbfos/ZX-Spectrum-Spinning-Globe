@@ -1,0 +1,134 @@
+"""The reference model of the globe. The Z80 has to match it exactly.
+
+The globe stands upright, so each TV line is one latitude. A coast that
+crosses a line only slides along it, at centre + half-width * sin(angle).
+
+A coast is a number from 0 to 255: the map column where land begins or
+ends. Its phase is coast + turn + 64, modulo 256. It comes in at the left
+edge at phase 0, is in the middle at 64 and leaves on the right at 128.
+From 129 to 255 it is behind the globe.
+
+The model never flips pixels as the Z80 does. It works out every picture
+from the map alone, so an error on the Z80's screen cannot hide in it.
+"""
+import math
+
+import numpy as np
+
+from land import LAND
+
+STEPS = 256                             # map columns, and frames per turn
+RADIUS, CENTRE_X, CENTRE_Y = 56, 128, 96
+TOP, LINES = CENTRE_Y - RADIUS, 2 * RADIUS
+LEFT_CELL, WIDE_CELLS = 9, 14           # the 14 x 14 cells of the globe
+SHORTEST = 5        # drop land or sea narrower than this many columns
+GAPS = 90                               # stars tried, as in the mock-up
+
+# Spectrum colours: 0-7 normal, 8-15 bright
+BLACK, WHITE, SEA, GREEN = 0, 7, 9, 12
+
+
+def land_on_line(line):
+    """Return which of the 256 map columns are land, on a globe line."""
+    angle = math.asin((RADIUS - line - .5) / RADIUS)
+    lat = math.degrees(angle)
+    lon = (np.arange(STEPS) + .5) * 360 / STEPS - 180
+    land = np.zeros(STEPS, bool)
+    for shape in LAND:
+        inside = np.zeros(STEPS, bool)
+        for (x0, y0), (x1, y1) in zip(shape, shape[1:] + shape[:1]):
+            if (lat < y0) != (lat < y1):
+                inside ^= lon < (x1 - x0) * (lat - y0) / (y1 - y0) + x0
+        land |= inside
+    while True:                         # drop the narrowest piece first
+        edges = find_coasts(land)
+        if len(edges) < 2:
+            return land
+        gaps = (np.roll(edges, -1) - edges) % STEPS
+        k = gaps.argmin()
+        if gaps[k] >= SHORTEST:
+            return land
+        run = (edges[k] + np.arange(gaps[k])) % STEPS
+        land[run] = ~land[run]
+
+
+def find_coasts(land):
+    """Return the map columns where land begins or ends."""
+    return np.flatnonzero(land != np.roll(land, 1))
+
+
+def half_width(line):
+    """Return half the width of the globe on a line, in pixels."""
+    return math.sqrt(RADIUS ** 2 - (line + .5 - RADIUS) ** 2)
+
+
+def coast_places(line):
+    """Return the pixel where a coast stands, for phases 0 to 128.
+
+    The pixels from there to the right belong to the map column that
+    begins at the coast. In the middle of the globe a coast can move two
+    pixels in a frame. If they lie in different screen bytes, it stops at
+    the byte's end and catches up in the next frame. So every move changes
+    one byte only.
+    """
+    half = half_width(line)
+    places = []
+    for phase in range(STEPS // 2 + 1):
+        x = half * math.sin((phase - 64) * math.pi / 128)
+        place = math.ceil(round(CENTRE_X + x - .5, 9))
+        if places and place > places[-1]:
+            byte_end = places[-1] // 8 * 8 + 8
+            place = min(place, byte_end)
+        places.append(place)
+    if places[-1] != math.ceil(round(CENTRE_X + half - .5, 9)):
+        raise ValueError(f'line {line}: a coast never reaches the edge')
+    return places
+
+
+def find_stars(globe_cells):
+    """Return the (x, y) of the stars, the same ones as in the mock-up."""
+    places = np.random.default_rng(2).integers(0, [256, 192], (GAPS, 2))
+    return sorted({(int(x), int(y)) for x, y in places
+                   if not globe_cells[y // 8, x // 8]},
+                  key=lambda star: star[::-1])
+
+
+class Globe:
+    """Everything that never changes, and picture() for what does."""
+
+    def __init__(self):
+        self.land = np.array([land_on_line(n) for n in range(LINES)])
+        self.coasts = [[int(c) for c in find_coasts(land)]
+                       for land in self.land]
+        self.places = [coast_places(n) for n in range(LINES)]
+        across = np.arange(256) + .5 - CENTRE_X
+        self.disc = np.zeros((192, 256), bool)
+        for n in range(LINES):
+            self.disc[TOP + n] = np.abs(across) < half_width(n)
+        cells = self.disc.reshape(24, 8, 32, 8)
+        self.full_cells = cells.all((1, 3))     # no black sky in them
+        self.globe_cells = cells.any((1, 3))
+        self.stars = find_stars(self.globe_cells)
+        self.sky = np.where(self.disc, SEA, BLACK).astype(np.uint8)
+        for x, y in self.stars:
+            self.sky[y, x] = WHITE
+        # The last phase that has reached each pixel gives its map column.
+        # Land is only shown in cells that hold no black sky.
+        full = np.repeat(np.repeat(self.full_cells, 8, 0), 8, 1)
+        self.at = np.nonzero(full)
+        self.line = self.at[0] - TOP
+        self.phase = np.array([
+            np.searchsorted(self.places[n], x, 'right') - 1
+            for n, x in zip(self.line, self.at[1])])
+
+    def picture(self, turn):
+        """Return the TV picture as 192 x 256 Spectrum colours."""
+        shown = self.sky.copy()
+        column = (self.phase - 64 - turn) % STEPS
+        shown[self.at] = np.where(self.land[self.line, column], GREEN, SEA)
+        return shown
+
+    def shown_lines(self):
+        """Return the globe lines that can show land."""
+        return [n for n in range(LINES)
+                if self.full_cells[(TOP + n) // 8].any() and self.coasts[n]]
