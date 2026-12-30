@@ -17,9 +17,8 @@ FRAME = 69888
 WAIT = 6                                # longest wait for one access
 
 
-def main():
+def report(globe):
     """Print the budget."""
-    globe = Globe()
     split = find_split(globe)
     _, reset, _, lead, tail = make_race(globe)
     lower = BEGIN + lower_cost(globe, split)
@@ -46,4 +45,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    report(Globe())

@@ -31,28 +31,61 @@ GAPS = 90                               # stars tried, as in the mock-up
 BLACK, WHITE, SEA, GREEN = 0, 7, 9, 12
 
 
-def land_on_line(line):
-    """Return which of the 256 map columns are land, on a globe line."""
-    angle = math.asin((RADIUS - line - .5) / RADIUS)
-    lat = math.degrees(angle)
+def latitude(line):
+    """Return the latitude of a globe line in degrees."""
+    return math.degrees(math.asin((RADIUS - line - .5) / RADIUS))
+
+
+def fill(shapes, lat):
+    """Return which of the 256 map columns lie in the shapes."""
     lon = (np.arange(STEPS) + .5) * 360 / STEPS - 180
-    land = np.zeros(STEPS, bool)
-    for shape in LAND:
+    filled = np.zeros(STEPS, bool)
+    for shape in shapes:
         inside = np.zeros(STEPS, bool)
         for (x0, y0), (x1, y1) in zip(shape, shape[1:] + shape[:1]):
             if (lat < y0) != (lat < y1):
                 inside ^= lon < (x1 - x0) * (lat - y0) / (y1 - y0) + x0
-        land |= inside
-    while True:                         # drop the narrowest piece first
+        filled |= inside
+    return filled
+
+
+def drop_short(land, shortest):
+    """Drop land and sea narrower than this, the narrowest piece first."""
+    land = land.copy()
+    while True:
         edges = find_coasts(land)
         if len(edges) < 2:
             return land
         gaps = (np.roll(edges, -1) - edges) % STEPS
         k = gaps.argmin()
-        if gaps[k] >= SHORTEST:
+        if gaps[k] >= shortest:
             return land
         run = (edges[k] + np.arange(gaps[k])) % STEPS
         land[run] = ~land[run]
+
+
+def make_map(shapes):
+    """Return the map, 112 lines of 256 columns, as in the mock-up."""
+    return np.array([drop_short(fill(shapes, latitude(line)), SHORTEST)
+                     for line in range(LINES)])
+
+
+def make_clean_map(shapes, seas, shortest=4):
+    """Return a map without spikes.
+
+    A map column that differs from both the line above and the line below
+    takes their colour. So land and sea are at least two lines high.
+    """
+    land = np.array([fill(shapes, latitude(line))
+                     & ~fill(seas, latitude(line)) for line in range(LINES)])
+    for _ in range(20):
+        before = land
+        land = np.array([drop_short(row, shortest) for row in land])
+        padded = np.concatenate([land[:1], land, land[-1:]]).astype(int)
+        land = padded[:-2] + padded[1:-1] + padded[2:] >= 2
+        if (land == before).all():
+            return land
+    raise ValueError('the map does not settle')
 
 
 def find_coasts(land):
@@ -99,8 +132,8 @@ def find_stars(globe_cells):
 class Globe:
     """Everything that never changes, and picture() for what does."""
 
-    def __init__(self):
-        self.land = np.array([land_on_line(n) for n in range(LINES)])
+    def __init__(self, land=None):
+        self.land = make_map(LAND) if land is None else land
         self.coasts = [[int(c) for c in find_coasts(land)]
                        for land in self.land]
         self.places = [coast_places(n) for n in range(LINES)]
