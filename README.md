@@ -6,7 +6,8 @@ is no sound and nothing to press.
 
 **Where it stands: land reaches the edge of the globe, and the map is clean.** The
 map is hand-drawn from general knowledge, with no outside map data. Where a coast
-crosses the very edge, one-line notches can still show for a moment.
+crosses the very edge, a one-line stripe can still show for a moment,
+about once in every four frames.
 Sulawesi and the Philippines are left out, because there is no time left for them.
 
 **Tested in emulation only.** Nothing here has run on a real Spectrum. How
@@ -50,6 +51,11 @@ the program flips those. Everything else stays on the screen.
 - **No spikes.** When the map is made, land or sea that is only one line high is
   taken out, and so are pieces narrower than 4 of the 256 map columns, or 3 south of
   20 degrees north. The islands there need it.
+- **Few nicks and stripes.** On the PC, coasts are nudged by at most 2 map columns
+  so that neighbouring lines step together. This leaves five bumps in the map that
+  are one line high, but only 1 or 2 columns wide. At the edge, the points that
+  decide the colours are chosen together with the lines above and below. See
+  `tools/globe/smoothing.py`.
 - **Land at the edge.** A cell of 8 x 8 pixels holds two colours, but at the edge
   of the globe there are three: black, blue and green. So the program changes the
   colours of the edge cells on every TV line, just ahead of the beam. Then the
@@ -92,9 +98,9 @@ Each column is 3,328 frames in a row, 13 turns.
 
 | | Real 48K timing | Speccy timing |
 |---|---|---|
-| A frame's work ends at, average | 66,942 T | 66,718 T |
-| A frame's work ends at, worst | 69,344 T (99%) | 69,067 T |
-| Spare at the end of the worst frame | 544 T | 821 T |
+| A frame's work ends at, average | 66,943 T | 66,718 T |
+| A frame's work ends at, worst | 69,344 T (99%) | 69,071 T |
+| Spare at the end of the worst frame | 544 T | 817 T |
 | Missed frames | 0 | 0 |
 | Pixels that differ from the Python model | 0 | 0 |
 | Nearest colour change after the beam has read the old one | 42 T | 117 T |
@@ -102,12 +108,19 @@ Each column is 3,328 frames in a row, 13 turns.
 
 The Speccy emulator has no contended memory and draws each TV line at one
 moment, so it is tested separately. A third run of 3,328 frames reached its HALT
-up to 3 T late, in turn, and made no difference (69,344 T at worst).
+up to 3 T late, in turn, and made no difference (69,346 T at worst).
 
 | Wrong pixels per frame, against a globe without colour limits | Average | Most |
 |---|---|---|
 | No land in edge cells, as in the mock-up | 607 | 822 |
-| Colours changed on every line | 63 | 154 |
+| Colours changed on every line | 63 | 153 |
+
+| Nicks, per frame | Average | Most |
+|---|---|---|
+| Pixels unlike both the one above and the one below, before smoothing | 20.3 | 69 |
+| The same now | 8.7 | 24 |
+| Lines with such a stripe at least 3 pixels wide, before smoothing | 1.41 | 11 |
+| The same now | 0.29 | 3 |
 
 | Memory | Bytes |
 |---|---|

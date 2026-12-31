@@ -19,6 +19,7 @@ import math
 import numpy as np
 
 from land_clean import LAND, SEAS
+from smoothing import join_edges, nudge_coasts
 
 STEPS = 256                             # map columns, and frames per turn
 RADIUS, CENTRE_X, CENTRE_Y = 56, 128, 96
@@ -149,10 +150,7 @@ def find_stars(globe_cells):
 class Globe:
     """Everything that never changes, and picture() for what does."""
 
-    def __init__(self, land=None):
-        self.land = make_clean_map(LAND, SEAS) if land is None else land
-        self.coasts = [[int(c) for c in find_coasts(land)]
-                       for land in self.land]
+    def __init__(self, land=None, smooth=True):
         self.places = [coast_places(n) for n in range(LINES)]
         across = np.arange(256) + .5 - CENTRE_X
         self.disc = np.zeros((192, 256), bool)
@@ -174,13 +172,23 @@ class Globe:
         self.phase = np.array([
             np.searchsorted(self.places[n], x, 'right') - 1
             for n, x in zip(self.line, self.at[1])])
+        pixels = self.line, self.at[1], self.phase
+        if land is None:
+            land = nudge_coasts(make_clean_map(LAND, SEAS), *pixels)
+        self.land = land
+        self.coasts = [[int(c) for c in find_coasts(row)] for row in land]
         # A strip at the edge has black in it, so all its land or sea has
         # one colour: that of the phase chosen for the strip.
-        self.edges = {}                 # {(line, cell): phase}
-        for y, cell in np.argwhere(self.edge_strips):
-            here = (self.at[0] == y) & (self.at[1] // 8 == cell)
-            self.phase[here] = self.edges[int(y) - TOP, int(cell)] = (
-                self.choose_phase(int(y) - TOP, self.phase[here]))
+        strips = {(int(y) - TOP, int(cell)):
+                  (self.at[0] == y) & (self.at[1] // 8 == cell)
+                  for y, cell in np.argwhere(self.edge_strips)}
+        self.edges = {                  # {(line, cell): phase}
+            place: self.choose_phase(place[0], self.phase[here])
+            for place, here in strips.items()}
+        if smooth:
+            self.edges = join_edges(land, *pixels, self.edges)
+        for place, here in strips.items():
+            self.phase[here] = self.edges[place]
 
     def choose_phase(self, line, phases):
         """Return the phase that is wrong for the fewest pixels in a turn."""
