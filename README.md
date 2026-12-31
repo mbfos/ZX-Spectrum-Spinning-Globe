@@ -164,3 +164,9 @@ up as wrong pixels. It began as the recorder of the `endless-floor` project.
 | `compare_mock_up.py` | The Python model against the mock-up |
 | `test_globe.py` | Every frame against the model, and the whole screen after each turn |
 | `test_tape.py` | The tape loads through the ROM, and the first turn is right |
+
+## Who did what
+
+[mbfos](https://github.com/mbfos) set the goals and the limits, chose between the mock-ups and judged
+the results by eye. Claude, Anthropic's AI model, wrote the code, the tests and
+this page.
