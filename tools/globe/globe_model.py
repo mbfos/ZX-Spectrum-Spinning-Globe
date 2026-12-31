@@ -70,8 +70,12 @@ def make_map(shapes):
                      for line in range(LINES)])
 
 
-def make_clean_map(shapes, seas, shortest=4):
+def make_clean_map(shapes, seas, shortest=4, fine=3, fine_from=20):
     """Return a map without spikes.
+
+    Land and sea narrower than `shortest` columns are dropped, or `fine`
+    columns south of latitude `fine_from`. The islands there need it, and
+    a column is wider on the screen near the equator.
 
     A map column that differs from both the line above and the line below
     takes their colour. So land and sea are at least two lines high.
@@ -80,7 +84,9 @@ def make_clean_map(shapes, seas, shortest=4):
                      & ~fill(seas, latitude(line)) for line in range(LINES)])
     for _ in range(20):
         before = land
-        land = np.array([drop_short(row, shortest) for row in land])
+        land = np.array([
+            drop_short(row, fine if latitude(line) < fine_from else shortest)
+            for line, row in enumerate(land)])
         padded = np.concatenate([land[:1], land, land[-1:]]).astype(int)
         land = padded[:-2] + padded[1:-1] + padded[2:] >= 2
         if (land == before).all():

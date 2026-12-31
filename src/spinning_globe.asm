@@ -21,7 +21,8 @@
 ;           line's picture, so two coasts are moved in each line's border
 ;   Race    follows the beam down the globe. While it draws one line, the
 ;           edge colours of the next are looked up in the map. They are
-;           written right after the picture, before the next line starts
+;           written right after the picture, before the next line starts.
+;           Lines without any move two coasts of the upper lines instead
 ;   Upper   moves the coasts on the upper lines for the next frame. The
 ;           beam has passed them. The time this takes does not matter
 ;   Reset   puts back the colours that the next frame starts with

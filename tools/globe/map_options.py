@@ -26,7 +26,7 @@ def main():
     """Write the films and print the figures."""
     folder = Path(sys.argv[1])
     globes = {'old': Globe(make_map(OLD_LAND)),
-              'simple': Globe(make_clean_map(SIMPLE_LAND, [], 5)),
+              'simple': Globe(make_clean_map(SIMPLE_LAND, [], 5, 5)),
               'rich': Globe()}
     for name, globe in globes.items():
         film = np.stack([globe.picture(turn) for turn in range(STEPS)])

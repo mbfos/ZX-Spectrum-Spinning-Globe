@@ -7,6 +7,7 @@ is no sound and nothing to press.
 **Where it stands: land reaches the edge of the globe, and the map is clean.** The
 map is hand-drawn from general knowledge, with no outside map data. Where a coast
 crosses the very edge, one-line notches can still show for a moment.
+Sulawesi and the Philippines are left out, because there is no time left for them.
 
 **Tested in emulation only.** Nothing here has run on a real Spectrum. How
 smooth the movement feels has to be judged by eye, on a 50 Hz screen.
@@ -47,7 +48,8 @@ the program flips those. Everything else stays on the screen.
   a small difference from the mock-up: inside the edge, and with the mock-up's map,
   1.8 pixels a frame change one frame earlier or later.
 - **No spikes.** When the map is made, land or sea that is only one line high is
-  taken out, and so are pieces narrower than 4 of the 256 map columns.
+  taken out, and so are pieces narrower than 4 of the 256 map columns, or 3 south of
+  20 degrees north. The islands there need it.
 - **Land at the edge.** A cell of 8 x 8 pixels holds two colours, but at the edge
   of the globe there are three: black, blue and green. So the program changes the
   colours of the edge cells on every TV line, just ahead of the beam. Then the
@@ -58,16 +60,17 @@ One frame, in T-states after the interrupt:
 
 | Part | Starts at | Takes |
 |---|---|---|
-| Lower: move the coasts on lines 109 to 151. Always the same time | 80 | 14,119 |
-| Border: move the coasts on lines 96 to 108. Always the same time | 14,199 | 8,891 |
-| Race: look up and write the edge colours, 224 T for each line | 23,090 | 25,001 |
-| Upper: move the coasts on lines 40 to 95, for the next frame | 48,091 | 19,895 at worst |
-| Reset: put back the colours a frame starts with | 67,984 at the latest | 240 |
+| Lower: move the coasts on lines 112 to 151. Always the same time | 80 | 13,582 |
+| Border: move the coasts on lines 102 to 111. Always the same time | 13,662 | 9,428 |
+| Race: look up and write the edge colours, 224 T for each line. Lines 62 to 65 are moved here too, for the next frame | 23,090 | 25,001 |
+| Upper: move the coasts on the other lines from 40 to 101, for the next frame | 48,091 | 21,014 at worst |
+| Reset: put back the colours a frame starts with | 69,105 at the latest | 240 |
 
 In the Border part, the beam is drawing the sky above the globe. The video chip
 slows down the screen memory during each line's picture, by an amount that differs
 between machines. So the program moves two coasts in each line's border instead,
-where nothing gets in the way, and stays in step for the race.
+where nothing gets in the way, and stays in step for the race. It does the same on
+17 lines in the race that have no colours to change.
 
 The edge colours are written after a line's picture and before the next one. The
 video chip never holds up the Z80 then, so the race keeps in step without help.
@@ -89,9 +92,9 @@ Each column is 3,328 frames in a row, 13 turns.
 
 | | Real 48K timing | Speccy timing |
 |---|---|---|
-| A frame's work ends at, average | 66,002 T | 65,776 T |
-| A frame's work ends at, worst | 68,223 T (98%) | 67,937 T |
-| Spare at the end of the worst frame | 1,665 T | 1,951 T |
+| A frame's work ends at, average | 66,942 T | 66,718 T |
+| A frame's work ends at, worst | 69,344 T (99%) | 69,067 T |
+| Spare at the end of the worst frame | 544 T | 821 T |
 | Missed frames | 0 | 0 |
 | Pixels that differ from the Python model | 0 | 0 |
 | Nearest colour change after the beam has read the old one | 42 T | 117 T |
@@ -99,21 +102,21 @@ Each column is 3,328 frames in a row, 13 turns.
 
 The Speccy emulator has no contended memory and draws each TV line at one
 moment, so it is tested separately. A third run of 3,328 frames reached its HALT
-up to 3 T late, in turn, and made no difference (68,225 T at worst).
+up to 3 T late, in turn, and made no difference (69,344 T at worst).
 
 | Wrong pixels per frame, against a globe without colour limits | Average | Most |
 |---|---|---|
-| No land in edge cells, as in the mock-up | 607 | 817 |
-| Colours changed on every line | 61 | 151 |
+| No land in edge cells, as in the mock-up | 607 | 822 |
+| Colours changed on every line | 63 | 154 |
 
 | Memory | Bytes |
 |---|---|
-| Fast memory used, 0x8000 to 0xF9FF | 31,232 |
+| Fast memory used, 0x8000 to 0xFBFF | 31,744 |
 | of which moves | 12,800 |
-| of which map, as code (610 coasts) | 10,246 |
+| of which map, as code (652 coasts) | 10,920 |
 | of which bitmap of the map | 3,584 |
-| of which race with the beam | 4,110 |
-| Fast memory still free below the stack | 1,008 |
+| of which race with the beam, without its coasts | 3,887 |
+| Fast memory still free below the stack | 496 |
 | Slow memory, only used at the start, 0x7000 to 0x7FFF | 4,096 |
 
 `tools/globe/budget.py` adds up the instruction times for every frame of a turn,
