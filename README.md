@@ -13,6 +13,10 @@ Sulawesi and the Philippines are left out, because there is no time left for the
 **Tested in emulation only.** Nothing here has run on a real Spectrum. How
 smooth the movement feels has to be judged by eye, on a 50 Hz screen.
 
+## Try it
+
+Load `builds/spinning-globe.tap` in an emulator set to a 48K Spectrum.
+
 ## Build and run
 
 ```powershell
