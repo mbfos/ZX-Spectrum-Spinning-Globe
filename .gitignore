@@ -1,6 +1,5 @@
 builds/*
 !builds/spinning-globe.tap
-src/gen/
 __pycache__/
 *.lst
 *.sym

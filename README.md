@@ -37,6 +37,16 @@ GIFs, in about 12 seconds. It stops at the first error, warning or failed test.
 It needs sjasmplus, Python 3.12 with NumPy and SkoolKit, a Python with Pillow
 (3.14 here) and `bin2tap.exe`, at the paths at the top of `build.ps1`.
 
+To only assemble the code, sjasmplus is enough. The files in `src/gen` are made by
+`tools/globe/make_globe_tables.py`, and are kept here so that this works:
+
+```
+sjasmplus --inc=src/gen src/spinning_globe.asm
+```
+
+This writes `builds/spinning-globe.bin`, which loads and starts at 28672. Commit
+`src/gen` and the tape again after any change to the map or the tables.
+
 ## How it works
 
 The globe stands upright, so every TV line is one latitude, and a coast that
